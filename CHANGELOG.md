@@ -123,6 +123,7 @@ All notable changes to RecoverFlow AI are documented in this file.
 - Outbound Razorpay subscription notes no longer say "PayBack AI Buildathon"; the root package is renamed `recoverflow-ai`.
 - Shopify checkout webhook releases its idempotency key when processing fails, so Shopify retries are processed, and schedules recovery on the id the database returns.
 - Razorpay webhook accepts delayed retries (up to 24h): the 5-minute age check is now a 25-hour bound on the signed `created_at`. Dedupe keys on the signed payload `id`, else the SHA-256 of the raw body; the unsigned `x-razorpay-event-id` header is ignored.
+- Razorpay dedupe TTL is now the age bound plus one hour (26h, was 24h), so a replay inside the 25h bound is still ignored; a numeric-string `created_at` is coerced before the bound check.
 - `docker-compose.yml` console profile sets `TRUSTED_PROXY=true` so SANDBOX sign-in works locally.
 - One-time warning when rate limiting is disabled because the client IP is untrusted.
 - Provider timeouts: Gemini clients 15 s (SDK `httpOptions.timeout`), WhatsApp and Resend 10 s (`PROVIDER_TIMEOUT` result), Razorpay subscription calls 10 s (existing 502 and `local_fallback` paths).

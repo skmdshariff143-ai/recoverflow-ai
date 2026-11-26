@@ -41,7 +41,7 @@ describe('M10: razorpay webhook replay protection', () => {
     expect(liveWebhookStore.getCount()).toBe(1);
   });
 
-  it('accepts a signed delayed retry (Razorpay retries for up to 24h); replay is stopped by event-id dedupe', async () => {
+  it('accepts a signed delayed retry (Razorpay retries for up to 24h); replay is stopped by the signed-content dedupe', async () => {
     const delayed = Math.floor(Date.now() / 1000) - 6 * 60 * 60;
     const res = await POST(signed(`evt_${crypto.randomUUID()}`, { created_at: delayed }));
     expect(res.status).toBe(200);
@@ -62,6 +62,25 @@ describe('M10: razorpay webhook replay protection', () => {
     const replay = await POST(signed(null, extra, 'same'));
     expect((await replay.json()).status).toBe('ignored');
     expect(liveWebhookStore.getCount()).toBe(1);
+  });
+
+  it('still ignores a replay 24.5h after first processing (dedupe outlives the age bound)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const extra = { created_at: Math.floor(Date.now() / 1000) };
+      expect((await POST(signed('hdr_ttl', extra, 'ttl'))).status).toBe(200);
+      vi.setSystemTime(Date.now() + 24.5 * 3600 * 1000);
+      const replay = await POST(signed('hdr_ttl', extra, 'ttl'));
+      expect((await replay.json()).status).toBe('ignored');
+      expect(liveWebhookStore.getCount()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects a numeric-string created_at older than 25 hours', async () => {
+    const old = String(Math.floor(Date.now() / 1000) - 26 * 3600);
+    expect((await POST(signed('hdr_str', { created_at: old }))).status).toBe(400);
   });
 
   it('rejects a created_at older than 25 hours', async () => {

@@ -25,6 +25,8 @@ import { authorizeRequest, isAnonymousDemoEnabled } from '@/lib/routeAuth';
 import { internalErrorResponse, readBodyWithLimit, WEBHOOK_MAX_BYTES } from '@/lib/http';
 
 const MAX_EVENT_AGE_MS = 25 * 60 * 60 * 1000;
+// Dedupe must outlive the age bound, or an event replayed just inside the bound is processed twice.
+const DEDUPE_TTL_SECONDS = Math.ceil(MAX_EVENT_AGE_MS / 1000) + 3600;
 
 const SUPPORTED_EVENTS = new Set([
   'payment.failed',
@@ -102,8 +104,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Razorpay retries for up to 24h, so bound the signed timestamp at 25h; replays inside that are caught by the dedupe below.
-    const createdAt = (payload as { created_at?: unknown }).created_at;
-    if (typeof createdAt === 'number' && Date.now() - createdAt * 1000 > MAX_EVENT_AGE_MS) {
+    const createdAt = Number((payload as { created_at?: unknown }).created_at);
+    if (Number.isFinite(createdAt) && Date.now() - createdAt * 1000 > MAX_EVENT_AGE_MS) {
       return NextResponse.json({ error: 'Webhook event is too old' }, { status: 400 });
     }
     console.log(`[Razorpay Webhook] Processing event: '${payload.event}'`);
@@ -128,7 +130,7 @@ export async function POST(req: NextRequest) {
       ? payloadId
       : crypto.createHash('sha256').update(rawBody).digest('hex');
     const idempotencyKey = `razorpay:event:${eventId}`;
-    if (!(await globalIdempotency.acquire(idempotencyKey, 86400))) {
+    if (!(await globalIdempotency.acquire(idempotencyKey, DEDUPE_TTL_SECONDS))) {
       return NextResponse.json({ status: 'ignored', reason: 'Event already processed' }, { status: 200 });
     }
 
