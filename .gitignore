@@ -1,0 +1,62 @@
+# dependencies
+node_modules/
+**/node_modules/
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+/playwright-report/
+/test-results/
+
+# next.js
+.next/
+**/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files
+.env*
+# Local verification logs and preview process marker
+/.*.log
+/.console-server.pid
+!.env.example
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/.console-production.pid
+/.npm-cache/
+
+# build caches
+dist/
+.turbo/
+
+# Ruflo state and TypeScript build cache
+.claude-flow/
+.swarm/
+*.tsbuildinfo
+
+# Claude Code / Ruflo local state
+.claude/
