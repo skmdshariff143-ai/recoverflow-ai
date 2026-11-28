@@ -15,7 +15,13 @@ function resolveMode(): RuntimeMode | null {
 export function proxy(request: NextRequest) {
   const mode = resolveMode();
   if (!mode) return NextResponse.json({ error: 'Invalid runtime configuration.' }, { status: 503 });
-  const path = request.nextUrl.pathname;
+  // Next routes on the decoded path, so every check below must too, or /%74rigger skips the gate.
+  let path: string;
+  try {
+    path = decodeURIComponent(request.nextUrl.pathname);
+  } catch {
+    return NextResponse.json({ error: 'Bad request' }, { status: 400 });
+  }
   if (isTriggerPath(path) && checkTriggerAccess(request) === 'denied') {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }

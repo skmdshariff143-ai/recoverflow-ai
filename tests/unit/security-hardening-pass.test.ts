@@ -70,6 +70,41 @@ describe('Razorpay webhook: idempotency and signature', () => {
     expect(rec?.signatureValid).toBe(true);
   });
 
+  it('(a) reprocesses a retry when the first attempt failed after the DB insert', async () => {
+    const body = failedPaymentBody();
+    const spy = vi.spyOn(liveWebhookStore, 'addEvent').mockImplementationOnce(() => { throw new Error('store down'); });
+    try {
+      expect((await razorpayWebhook(webhookRequest(body, sign(body)))).status).toBe(500);
+      const retry = await razorpayWebhook(webhookRequest(body, sign(body)));
+      expect(retry.status).toBe(200);
+      expect((await retry.json()).success).toBe(true);
+      expect(liveWebhookStore.getCount()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  const keyFor = (body: string) => `razorpay:event:${crypto.createHash('sha256').update(body).digest('hex')}`;
+  const pendingRow = (body: string) => db.createWebhookEvent({ provider: 'RAZORPAY', eventType: 'payment.failed', idempotencyKey: keyFor(body), rawPayload: {} });
+
+  it('(a) reprocesses a PENDING row left by a crash once the lease has passed', async () => {
+    const body = failedPaymentBody();
+    const row = await pendingRow(body);
+    row.receivedAt = new Date(Date.now() - 5 * 60 * 1000);
+    const res = await razorpayWebhook(webhookRequest(body, sign(body)));
+    expect((await res.json()).success).toBe(true);
+    expect(liveWebhookStore.getCount()).toBe(1);
+    expect((await db.getWebhookEvent('RAZORPAY', keyFor(body)))?.status).toBe('PROCESSED');
+  });
+
+  it('(a) ignores a fresh PENDING row (another instance is still on it)', async () => {
+    const body = failedPaymentBody();
+    await pendingRow(body);
+    const res = await razorpayWebhook(webhookRequest(body, sign(body)));
+    expect((await res.json()).status).toBe('ignored');
+    expect(liveWebhookStore.getCount()).toBe(0);
+  });
+
   it('(b) rejects an invalid HMAC signature with 401 and ingests nothing', async () => {
     const body = failedPaymentBody();
     const res = await razorpayWebhook(webhookRequest(body, sign(body, 'wrong-secret')));
@@ -127,6 +162,20 @@ describe('/trigger lockdown in production', () => {
     vi.stubEnv('ADMIN_TRIGGER_SECRET', '');
     expect(checkTriggerAccess(req('/trigger', 'Bearer '))).toBe('denied');
     expect(proxy(req('/trigger', 'Bearer ')).status).toBe(404);
+  });
+
+  it('(c) an encoded path cannot skip the gate', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_TRIGGER_SECRET', ADMIN);
+    expect(proxy(req('/%74rigger')).status).toBe(404);
+    expect(proxy(req('/%61pi/live-trigger', undefined, 'POST')).status).toBe(404);
+    expect(proxy(req('/%E0%A4%A')).status).toBe(400);
+  });
+
+  it('(c) a secret shorter than 32 chars never opens the gate', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ADMIN_TRIGGER_SECRET', 'short-secret');
+    expect(checkTriggerAccess(req('/trigger', 'Bearer short-secret'))).toBe('denied');
   });
 
   it('(c) lets the admin token through in production', async () => {

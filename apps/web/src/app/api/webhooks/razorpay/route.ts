@@ -29,6 +29,9 @@ const MAX_EVENT_AGE_MS = 25 * 60 * 60 * 1000;
 // Dedupe must outlive the age bound, or an event replayed just inside the bound is processed twice.
 const DEDUPE_TTL_SECONDS = Math.ceil(MAX_EVENT_AGE_MS / 1000) + 3600;
 
+// A PENDING WebhookEvent older than this is treated as an attempt that died mid-flight.
+const PENDING_LEASE_MS = 60 * 1000;
+
 const SUPPORTED_EVENTS = new Set([
   'payment.failed',
   'payment.authorized',
@@ -155,11 +158,19 @@ export async function POST(req: NextRequest) {
       });
       webhookRecordId = record.id;
     } catch (err) {
-      if (isUniqueViolation(err)) {
+      if (!isUniqueViolation(err)) {
+        globalIdempotency.release(idempotencyKey);
+        throw err;
+      }
+      // A row exists. Only a PROCESSED one is a true duplicate: a FAILED row, or a PENDING row
+      // left by a crash past the lease, must be reprocessed or Razorpay's retry is lost for good.
+      const existing = await db.getWebhookEvent('RAZORPAY', idempotencyKey);
+      const stalePending = existing?.status === 'PENDING'
+        && Date.now() - new Date(existing.receivedAt).getTime() > PENDING_LEASE_MS;
+      if (!existing || !(existing.status === 'FAILED' || stalePending)) {
         return NextResponse.json({ status: 'ignored', reason: 'Event already processed' }, { status: 200 });
       }
-      globalIdempotency.release(idempotencyKey);
-      throw err;
+      webhookRecordId = existing.id;
     }
 
     // 5. Save to In-Memory Live Cohort Store
