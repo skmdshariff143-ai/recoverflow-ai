@@ -6,6 +6,7 @@
  */
 
 import crypto from 'crypto';
+import { computeAuditEventHash } from '../auditChain';
 import type {
   Merchant,
   CartEvent,
@@ -1012,10 +1013,7 @@ export class MemoryDatabase implements DatabasePort {
     // when multiple in-process requests arrive in the same event-loop turn.
     const latest = Array.from(this.auditEvents.values()).filter((event) => !data.merchantId || event.merchantId === data.merchantId).at(-1);
     const previousHash = latest ? latest.currentHash : '0'.repeat(64);
-    const currentHash = crypto
-      .createHash('sha256')
-      .update(`${previousHash}:${data.actorType}:${data.action}:${data.entityId}:${data.payloadHash}`)
-      .digest('hex');
+    const currentHash = computeAuditEventHash(previousHash, data);
 
     const created: AuditEventRecord = {
       id: `aud_${crypto.randomBytes(6).toString('hex')}`,

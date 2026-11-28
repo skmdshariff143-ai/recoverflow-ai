@@ -7,6 +7,7 @@
  */
 
 import crypto from 'crypto';
+import { computeAuditEventHash } from '../auditChain';
 import { PrismaClient } from '@prisma/client';
 import type {
   Merchant,
@@ -1231,10 +1232,7 @@ export class PrismaDatabase implements DatabasePort {
       });
 
       const previousHash = latest ? latest.currentHash : '0'.repeat(64);
-      const currentHash = crypto
-        .createHash('sha256')
-        .update(`${previousHash}:${data.actorType}:${data.action}:${data.entityId}:${data.payloadHash}`)
-        .digest('hex');
+      const currentHash = computeAuditEventHash(previousHash, data);
 
       const created = await tx.auditEvent.create({
         data: {

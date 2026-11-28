@@ -19,6 +19,7 @@
     "generate:data": "tsx scripts/generate-synthetic-data.ts",
     "generate:benchmark": "tsx scripts/generate-benchmarks.ts",
     "verify:artifacts": "tsx scripts/verify-artifacts.ts",
+    "verify:ledger": "tsx scripts/verify-ledger.ts",
     "capture:evidence": "tsx scripts/capture-live-evidence.ts",
     "seed:subscriptions": "tsx scripts/create-razorpay-subscription.ts",
     "simulate:abandonment": "tsx scripts/simulate-abandonment.ts",
