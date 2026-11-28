@@ -958,6 +958,12 @@ export class MemoryDatabase implements DatabasePort {
     rawPayload: Record<string, unknown>;
     signatureValid?: boolean;
   }): Promise<WebhookEventRecord> {
+    // Mirror the Postgres unique index on idempotencyKey so callers see the same P2002 in DEMO/TEST.
+    for (const existing of this.webhookEvents.values()) {
+      if (existing.idempotencyKey === data.idempotencyKey) {
+        throw Object.assign(new Error('Unique constraint failed on the fields: (`idempotencyKey`)'), { code: 'P2002' });
+      }
+    }
     const evt: WebhookEventRecord = {
       id: `whk_${crypto.randomBytes(6).toString('hex')}`,
       merchantId: data.merchantId,

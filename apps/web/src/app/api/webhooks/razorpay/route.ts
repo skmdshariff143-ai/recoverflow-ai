@@ -19,6 +19,7 @@ import {
   mapRazorpayWebhookToFailedPayment,
   type RazorpayWebhookPayload,
   liveWebhookStore,
+  db,
 } from '@recoverflow/core';
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest, isAnonymousDemoEnabled } from '@/lib/routeAuth';
@@ -37,6 +38,10 @@ const SUPPORTED_EVENTS = new Set([
   'subscription.paused',
   'subscription.resumed',
 ]);
+
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002';
+}
 
 // Events in the process-global store carry no merchant attribution, so reading or clearing
 // them is refused in durable modes (LIVE/SANDBOX) to avoid cross-tenant exposure.
@@ -134,13 +139,40 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ status: 'ignored', reason: 'Event already processed' }, { status: 200 });
     }
 
+    // Durable dedupe: the unique index on WebhookEvent.idempotencyKey survives restarts and
+    // other instances, which the Redis/memory key above does not. The header id is stored for tracing only.
+    let webhookRecordId: string;
+    try {
+      const record = await db.createWebhookEvent({
+        provider: 'RAZORPAY',
+        eventType: payload.event,
+        providerEventId: req.headers.get('x-razorpay-event-id')?.slice(0, 128) || undefined,
+        externalId: failedPayment.payment_id,
+        idempotencyKey,
+        payloadHash: crypto.createHash('sha256').update(rawBody).digest('hex'),
+        rawPayload: payload as unknown as Record<string, unknown>,
+        signatureValid: Boolean(signature),
+      });
+      webhookRecordId = record.id;
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return NextResponse.json({ status: 'ignored', reason: 'Event already processed' }, { status: 200 });
+      }
+      globalIdempotency.release(idempotencyKey);
+      throw err;
+    }
+
     // 5. Save to In-Memory Live Cohort Store
     try {
       liveWebhookStore.addEvent(failedPayment);
     } catch (err) {
       globalIdempotency.release(idempotencyKey);
+      await db.markWebhookEventProcessed(webhookRecordId, 'FAILED', 'live store append failed').catch(() => {});
       throw err;
     }
+    await db.markWebhookEventProcessed(webhookRecordId, 'PROCESSED').catch((err) => {
+      console.warn('[Razorpay Webhook] Could not mark event processed:', err);
+    });
     const countAfter = liveWebhookStore.getCount();
 
     console.log(
