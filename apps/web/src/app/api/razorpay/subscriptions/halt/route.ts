@@ -5,6 +5,13 @@ import { mapRazorpayWebhookToFailedPayment, type RazorpayWebhookPayload } from '
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest } from '@/lib/routeAuth';
 import { internalErrorResponse } from '@/lib/http';
+import { z } from 'zod';
+
+const HaltSchema = z.object({
+  subscriptionId: z.string().trim().regex(/^sub_[A-Za-z0-9]{6,40}$/),
+  action: z.enum(['halt', 'cancel']).optional(),
+  reason: z.string().max(255).optional(),
+});
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,23 +23,24 @@ export async function POST(req: NextRequest) {
     });
     if (!authRes.authorized) return authRes.response;
 
-    let body: any = {};
+    let raw: unknown = {};
     try {
-      body = await req.json();
+      raw = await req.json();
     } catch {
-      body = {};
+      raw = {};
     }
 
-    const subscriptionId = typeof body.subscriptionId === 'string' ? body.subscriptionId.trim() : '';
-    if (!/^sub_[A-Za-z0-9]{6,40}$/.test(subscriptionId)) {
+    const parsed = HaltSchema.safeParse(raw);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Invalid subscriptionId: must match /^sub_[A-Za-z0-9]{6,40}$/' },
+        { error: 'Invalid request: subscriptionId must match /^sub_[A-Za-z0-9]{6,40}$/, action must be halt or cancel', issues: parsed.error.issues },
         { status: 400 }
       );
     }
 
-    const action = body.action === 'cancel' ? 'cancelled' : 'halted';
-    const reason = typeof body.reason === 'string' ? body.reason.slice(0, 255) : 'Mandate declined by issuing bank';
+    const subscriptionId = parsed.data.subscriptionId;
+    const action = parsed.data.action === 'cancel' ? 'cancelled' : 'halted';
+    const reason = parsed.data.reason ?? 'Mandate declined by issuing bank';
 
     const updated = subscriptionStore.updateStatus(subscriptionId, action, reason);
     const sub = updated ?? {

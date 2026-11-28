@@ -3,6 +3,13 @@ import { subscriptionStore, getRuntimeMode, type TestSubscription } from '@recov
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest } from '@/lib/routeAuth';
 import { internalErrorResponse } from '@/lib/http';
+import { z } from 'zod';
+
+const CreateSubscriptionSchema = z.object({
+  planName: z.string().trim().min(1).max(100).optional(),
+  amountRupees: z.number().positive().max(1000000).optional(),
+  customerEmail: z.string().trim().email().max(254).optional(),
+});
 
 export const maxDuration = 30;
 
@@ -45,21 +52,26 @@ export async function POST(req: NextRequest) {
     });
     if (!authRes.authorized) return authRes.response;
 
-    let body: any = {};
+    let raw: unknown = {};
     try {
-      body = await req.json();
+      raw = await req.json();
     } catch {
-      body = {};
+      raw = {};
     }
+    const parsed = CreateSubscriptionSchema.safeParse(raw);
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Invalid subscription request', issues: parsed.error.issues }, { status: 400 });
+    }
+    const body = parsed.data;
 
     const keyId = process.env.RAZORPAY_KEY_ID;
     const keySecret = process.env.RAZORPAY_KEY_SECRET;
     const mode = getRuntimeMode();
 
-    const planName = typeof body.planName === 'string' && body.planName ? body.planName : 'Custom SaaS Plan';
-    const amountRupees = typeof body.amountRupees === 'number' && body.amountRupees > 0 ? body.amountRupees : 2499;
-    const amountPaise = amountRupees * 100;
-    const customerEmail = typeof body.customerEmail === 'string' && body.customerEmail ? body.customerEmail : 'demo.subscriber@buildathon.in';
+    const planName = body.planName ?? 'Custom SaaS Plan';
+    const amountRupees = body.amountRupees ?? 2499;
+    const amountPaise = Math.round(amountRupees * 100);
+    const customerEmail = body.customerEmail ?? 'demo.subscriber@buildathon.in';
 
     const hasApiCredentials = Boolean(keyId && keySecret && keyId.startsWith('rzp_test_'));
 

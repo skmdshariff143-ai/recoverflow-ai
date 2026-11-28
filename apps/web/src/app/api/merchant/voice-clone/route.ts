@@ -4,8 +4,14 @@ import { db } from '@recoverflow/core';
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest } from '@/lib/routeAuth';
 import { internalErrorResponse, readBytesWithLimit } from '@/lib/http';
+import { z } from 'zod';
 
 const VOICE_SAMPLE_MAX_BYTES = 10 * 1024 * 1024;
+
+const VoiceCloneJsonSchema = z.object({
+  label: z.string().trim().min(1).max(100).optional(),
+  durationSeconds: z.number().positive().max(600).optional(),
+});
 
 export async function POST(req: NextRequest) {
   try {
@@ -52,16 +58,21 @@ export async function POST(req: NextRequest) {
       sampleDurationSeconds = Math.max(5, Math.min(60, Math.round(buffer.length / 16000)));
     } else {
       // JSON payload mode
-      let body: any = {};
+      let raw: unknown = {};
       try {
-        body = await req.json();
+        raw = await req.json();
       } catch {
-        body = {};
+        raw = {};
       }
-      const customLabel = body.label || 'Founder Executive Voice';
+      const parsed = VoiceCloneJsonSchema.safeParse(raw);
+      if (!parsed.success) {
+        return NextResponse.json({ error: 'Invalid voice-clone request', issues: parsed.error.issues }, { status: 400 });
+      }
+      const body = parsed.data;
+      const customLabel = body.label ?? 'Founder Executive Voice';
       const hash = crypto.createHash('sha256').update(`${merchantId}:${customLabel}:${Date.now()}`).digest('hex').slice(0, 8);
       voiceId = `voice_clone_${merchant.storeName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${hash}`;
-      sampleDurationSeconds = Number(body.durationSeconds || 45);
+      sampleDurationSeconds = Math.round(body.durationSeconds ?? 45);
     }
 
     // Persist customVoiceId to Merchant record

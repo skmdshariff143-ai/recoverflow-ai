@@ -3,6 +3,9 @@ import { db } from '@recoverflow/core';
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest } from '@/lib/routeAuth';
 import { internalErrorResponse } from '@/lib/http';
+import { z } from 'zod';
+
+const ExportFormatSchema = z.enum(['csv', 'json']).default('csv');
 
 export const REPORT_ATTRIBUTION_CONFIG = {
   holdoutBaselineConversionRate: {
@@ -38,7 +41,11 @@ export async function GET(req: NextRequest) {
     const { session } = authRes;
 
     const { searchParams } = new URL(req.url);
-    const format = searchParams.get('format') || 'csv';
+    const formatParsed = ExportFormatSchema.safeParse(searchParams.get('format') ?? undefined);
+    if (!formatParsed.success) {
+      return NextResponse.json({ error: 'Invalid format: use csv or json' }, { status: 400 });
+    }
+    const format = formatParsed.data;
 
     const merchant = await db.getMerchant(session.activeMerchantId);
 
