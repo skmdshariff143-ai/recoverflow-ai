@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { triggerAuthHeaders } from './triggerAuth';
+
+test.use({ extraHTTPHeaders: triggerAuthHeaders });
 
 test.describe('PayBack AI — Judge-Triggered Live Failure Participation (Task 1)', () => {
   test.beforeEach(async ({ page }) => {

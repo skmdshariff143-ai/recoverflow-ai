@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRuntimeMode, type RuntimeMode } from '../../../packages/core/src/runtimeMode';
+import { checkTriggerAccess, isTriggerPath } from './lib/triggerGate';
 
 function resolveMode(): RuntimeMode | null {
   try {
@@ -15,6 +16,9 @@ export function proxy(request: NextRequest) {
   const mode = resolveMode();
   if (!mode) return NextResponse.json({ error: 'Invalid runtime configuration.' }, { status: 503 });
   const path = request.nextUrl.pathname;
+  if (isTriggerPath(path) && checkTriggerAccess(request) === 'denied') {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
   const durable = mode === 'LIVE' || mode === 'SANDBOX';
   if (durable && ['/demo', '/trigger', '/ecommerce'].some((prefix) => path === prefix || path.startsWith(prefix + '/'))) return NextResponse.redirect(new URL('/overview', request.url));
   const allowedDurableApiRoutes = [

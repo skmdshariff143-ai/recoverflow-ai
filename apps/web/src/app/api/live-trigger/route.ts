@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { enforceRateLimit } from '@/lib/apiGuards';
 import { authorizeRequest } from '@/lib/routeAuth';
 import { internalErrorResponse } from '@/lib/http';
+import { checkTriggerAccess } from '@/lib/triggerGate';
 import { liveWebhookStore } from '@recoverflow/core';
 import {
   mapRazorpayWebhookToFailedPayment,
@@ -41,11 +42,16 @@ export async function POST(req: NextRequest) {
     const rateLimitRes = await enforceRateLimit(req, 15, 60000);
     if (rateLimitRes) return rateLimitRes;
 
-    // 2. Auth Guard
-    const authRes = await authorizeRequest(req, 'recovery:execute', {
-      allowAnonymousDemo: true,
-    });
-    if (!authRes.authorized) return authRes.response;
+    // 2. Auth Guard. In production only the admin trigger secret gets in (checked here as well as
+    // in the proxy); that bearer is not a session token, so session auth is skipped for it.
+    const access = checkTriggerAccess(req);
+    if (access === 'denied') return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (access === 'open') {
+      const authRes = await authorizeRequest(req, 'recovery:execute', {
+        allowAnonymousDemo: true,
+      });
+      if (!authRes.authorized) return authRes.response;
+    }
 
     // 3. Parse & Validate Trigger Parameters
     let bodyRaw: unknown = {};

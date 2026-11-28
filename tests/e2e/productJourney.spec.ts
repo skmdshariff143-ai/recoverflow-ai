@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { triggerAuthHeaders } from './triggerAuth';
 import AxeBuilder from '@axe-core/playwright';
 async function signIn(page: Page) {
   await page.goto('/login');
@@ -168,6 +169,7 @@ test.describe('public head metadata', () => {
 
   for (const route of ['/trigger', '/ecommerce']) {
     test(`${route} is noindex`, async ({ page }) => {
+      if (route === '/trigger') await page.setExtraHTTPHeaders(triggerAuthHeaders);
       await page.goto(route);
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
     });
